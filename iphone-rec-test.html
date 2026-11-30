@@ -6,35 +6,94 @@
 <meta name="robots" content="noindex">
 <title>內建辨識重開測試</title>
 <!-- 試驗頁（2026-11-30）：找出 iPhone 內建辨識「第一句之後不再出字」的原因。只驗一件事：哪一種重開方式能繼續出字。
-     計畫與判準見 PLAN-iphone-browser-rec-silent-restart-20261130.md。測完就下架，不放進正式頁 -->
+     計畫與判準見 PLAN-iphone-browser-rec-silent-restart-20261130.md。測完就下架，不放進正式頁。
+     r2：Ken「按鈕要有按下的視覺反應」→ 按下縮小變色、進行中整顆變紅、最上方固定一條狀態列（啟動中／正在聽／結果與下一步） -->
 <style>
-  :root { color-scheme: light dark; }
-  body { font: 17px/1.55 -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif; margin: 0 auto; padding: 16px; max-width: 640px; }
-  h1 { font-size: 20px; margin: 0 0 6px; }
+  :root {
+    color-scheme: light dark;
+    --bg: #f4f5f7; --card: #ffffff; --text: #15171c; --muted: #596070; --line: #c5cad4; --press: #dfe3ea;
+    --rec: #c8261b; --rec-soft: #fde5e2; --ok: #107a36; --ok-soft: #e0f3e6; --wait: #a85a00; --wait-soft: #fdefd3; --blue: #1f57d6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1114; --card: #1a1d23; --text: #eef0f4; --muted: #a4abb8; --line: #3b414c; --press: #2c313a;
+      --rec-soft: #3d1a17; --ok: #4fcf7c; --ok-soft: #12301c; --wait: #f3b254; --wait-soft: #3a2a0d; --blue: #3f74ee;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); -webkit-text-size-adjust: 100%;
+    font: 17px/1.55 -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif; }
+  main { max-width: 640px; margin: 0 auto; padding: 0 16px 40px; }
+  h1 { font-size: 20px; margin: 16px 0 6px; }
   p { margin: 8px 0; }
   ol { margin: 8px 0; padding-left: 22px; }
   select, button, textarea { font: inherit; }
-  select { padding: 6px 8px; }
+  select { padding: 8px 10px; border-radius: 8px; border: 2px solid var(--line); background: var(--card); color: var(--text); }
+
+  /* 最上方固定的狀態列：不管捲到哪裡都看得到現在的狀況 */
+  #bar { position: sticky; top: 0; z-index: 2; padding: 12px 16px; background: var(--card); border-bottom: 3px solid var(--line); }
+  #bar > div { max-width: 608px; margin: 0 auto; }
+  #barMain { display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 700; }
+  #barSub, #barHeard { font-size: 15px; color: var(--muted); padding-left: 24px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #barHeard { color: var(--text); min-height: 1.55em; }
+  .dot { flex: none; width: 14px; height: 14px; border-radius: 50%; background: var(--muted); }
+  #bar[data-kind="wait"] { background: var(--wait-soft); border-color: var(--wait); }
+  #bar[data-kind="wait"] .dot { background: var(--wait); animation: pulse .6s ease-in-out infinite; }
+  #bar[data-kind="rec"] { background: var(--rec-soft); border-color: var(--rec); }
+  #bar[data-kind="rec"] .dot { background: var(--rec); animation: pulse 1.1s ease-in-out infinite; }
+  #bar[data-kind="ok"] { background: var(--ok-soft); border-color: var(--ok); }
+  #bar[data-kind="ok"] .dot { background: var(--ok); }
+  #bar[data-kind="bad"] { background: var(--rec-soft); border-color: var(--rec); }
+  #bar[data-kind="bad"] .dot { background: var(--rec); }
+  @keyframes pulse { 50% { transform: scale(1.55); opacity: .4; } }
+
   .modes { display: grid; gap: 10px; margin: 14px 0; }
-  .mode { display: block; width: 100%; padding: 12px 14px; border: 1px solid rgba(128,128,128,.5); border-radius: 10px; background: none; color: inherit; text-align: left; min-height: 60px; }
-  .mode[disabled] { opacity: .4; }
-  .mode.running { border-color: #d33; background: rgba(221,51,51,.08); }
+  .mode, #copy { touch-action: manipulation; -webkit-tap-highlight-color: transparent; cursor: pointer;
+    transition: transform .08s ease-out, background-color .12s, border-color .12s; }
+  .mode { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 72px; padding: 12px 14px; text-align: left;
+    border: 2px solid var(--line); border-radius: 14px; background: var(--card); color: var(--text); }
+  .mode .mark { flex: none; display: grid; place-items: center; width: 42px; height: 42px; border-radius: 50%;
+    border: 2px solid var(--line); font-weight: 700; font-size: 18px; }
+  .mode .txt { flex: 1; min-width: 0; }
   .mode b { display: block; }
-  .mode span { display: block; font-size: 15px; opacity: .85; }
-  .mode .res.ok { color: #1a8f3c; opacity: 1; font-weight: 600; }
-  .mode .res.bad { color: #d33; opacity: 1; font-weight: 600; }
-  #heard { min-height: 3.2em; padding: 10px 12px; border-radius: 10px; background: rgba(128,128,128,.12); white-space: pre-wrap; }
-  #heard i { opacity: .6; font-style: normal; }
-  #copy { padding: 12px 16px; border-radius: 10px; border: 0; background: #2563eb; color: #fff; width: 100%; min-height: 50px; }
-  #out { width: 100%; box-sizing: border-box; height: 110px; margin-top: 8px; font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace; }
-  #msg { font-size: 15px; }
+  .mode .res { display: block; font-size: 15px; color: var(--muted); }
+  .mode.pressed, #copy.pressed { transform: scale(.96); }
+  .mode.pressed { background: var(--press); border-color: var(--text); }
+  .mode.running { background: var(--rec); border-color: var(--rec); color: #fff; }
+  .mode.running .res { color: #fff; }
+  .mode.running .mark { background: #fff; border-color: #fff; color: var(--rec); }
+  .mode.running.pressed { background: #9c1c13; border-color: #9c1c13; }
+  .mode.ok { border-color: var(--ok); }
+  .mode.ok .mark { background: var(--ok); border-color: var(--ok); color: var(--card); }
+  .mode.ok .res { color: var(--ok); font-weight: 600; }
+  .mode.bad { border-color: var(--rec); }
+  .mode.bad .mark { background: var(--rec); border-color: var(--rec); color: #fff; }
+  .mode.bad .res { color: var(--rec); font-weight: 600; }
+  @media (prefers-color-scheme: dark) { .mode.bad .res { color: #ff8177; } }
+  .mode[disabled] { opacity: .35; cursor: default; }
+
+  #heard { min-height: 3.2em; padding: 10px 12px; border-radius: 10px; background: var(--card); border: 2px solid var(--line); white-space: pre-wrap; }
+  #heard i { color: var(--muted); font-style: normal; }
+  #copy { width: 100%; min-height: 56px; padding: 12px 16px; border: 0; border-radius: 14px; background: var(--blue); color: #fff; font-weight: 700; }
+  #copy.pressed { background: #163f9c; }
+  #copy.done { background: var(--ok); color: var(--card); }
+  #out { width: 100%; height: 110px; margin-top: 8px; border-radius: 8px; border: 2px solid var(--line); background: var(--card); color: var(--text);
+    font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace; }
+  #msg { font-size: 15px; min-height: 1.55em; }
+  @media (prefers-reduced-motion: reduce) { .dot { animation: none !important; } .mode, #copy { transition: none; } }
 </style>
 </head>
 <body>
+<div id="bar" data-kind="idle" role="status" aria-live="polite"><div>
+  <div id="barMain"><span class="dot"></span><span id="barText"></span></div>
+  <div id="barSub"></div>
+  <div id="barHeard"></div>
+</div></div>
+<main>
 <h1>內建辨識重開測試</h1>
 <p>五個測試各做一次，全部做完按最下面的「複製結果」，貼給 Claude。</p>
 <ol>
-  <li>按一個測試 → 講一句 → 停 2 秒 → 再講一句 → 停 2 秒 → 再講一句 → 按同一個按鈕停止。</li>
+  <li>按一個測試，按鈕會變紅 → 講一句 → 停 2 秒 → 再講一句 → 停 2 秒 → 再講一句 → 再按一次紅色按鈕停止。</li>
   <li>兩個測試之間等 3 秒。</li>
 </ol>
 <p><label>語言 <select id="lang">
@@ -48,44 +107,83 @@
 <p><button type="button" id="copy">複製結果</button></p>
 <p id="msg"></p>
 <textarea id="out" readonly aria-label="測試結果"></textarea>
+</main>
 
 <script>
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 // fresh＝每次重開都建立新的辨識物件；delay＝辨識結束後等多久重開；continuous＝連續模式
 const MODES = [
-  { id: 'fresh250',  title: '測試 1', fresh: true,  delay: 250,  continuous: false },
-  { id: 'fresh1000', title: '測試 2', fresh: true,  delay: 1000, continuous: false },
-  { id: 'fresh3000', title: '測試 3', fresh: true,  delay: 3000, continuous: false },
-  { id: 'cont',      title: '測試 4', fresh: true,  delay: 250,  continuous: true  },
-  { id: 'same250',   title: '測試 5（現在的做法）', fresh: false, delay: 250, continuous: false }
+  { id: 'fresh250',  num: '1', title: '測試 1', fresh: true,  delay: 250,  continuous: false },
+  { id: 'fresh1000', num: '2', title: '測試 2', fresh: true,  delay: 1000, continuous: false },
+  { id: 'fresh3000', num: '3', title: '測試 3', fresh: true,  delay: 3000, continuous: false },
+  { id: 'cont',      num: '4', title: '測試 4', fresh: true,  delay: 250,  continuous: true  },
+  { id: 'same250',   num: '5', title: '測試 5（現在的做法）', fresh: false, delay: 250, continuous: false }
 ];
 const AUTO_STOP_MS = 90000;
 const LATER_MS = 1500;       // 第一則定稿後這麼久還有結果進來 → 算「第一句之後有繼續出字」
-const el = { modes: document.getElementById('modes'), lang: document.getElementById('lang'), heard: document.getElementById('heard'),
-  copy: document.getElementById('copy'), msg: document.getElementById('msg'), out: document.getElementById('out') };
+const $ = id => document.getElementById(id);
+const el = { modes: $('modes'), lang: $('lang'), heard: $('heard'), copy: $('copy'), msg: $('msg'), out: $('out'),
+  bar: $('bar'), barText: $('barText'), barSub: $('barSub'), barHeard: $('barHeard') };
 const runs = [];             // 做過的測試
-const lastByMode = {};       // 每個測試最近一次的結果（給按鈕下方的文字）
+const lastByMode = {};       // 每個測試最近一次的結果（給按鈕上的文字）
 let run = null;              // 進行中的測試
+let lastRun = null;          // 最近結束的測試（給狀態列）
+let copiedTimer = null;
 
 function log(r, type, data) {
   r.events.push(Object.assign({ t: Date.now() - r.t0, type }, data || {}));
 }
+const modeOf = r => MODES.find(m => m.id === r.mode);
+function verdict(r) {
+  if (r.why === 'denied') return '權限被拒絕';
+  if (r.why === 'throw') return '無法啟動辨識';
+  if (r.later) return '第一句之後有繼續出字';
+  return r.finals ? '第一句之後沒有再出字' : '沒有出字';
+}
+
+function renderBar() {
+  let kind = 'idle', text = '還沒開始', sub = '請按下面的「測試 1」。', heard = '';
+  if (!SR) {
+    kind = 'bad'; text = '這個瀏覽器不能測試'; sub = '請用 iPhone 的 Safari 開這一頁。';
+  } else if (run) {
+    const name = modeOf(run).title.replace(/（.*$/, '');
+    const sec = Math.floor((Date.now() - run.t0) / 1000);
+    if (run.phase === 'listening') { kind = 'rec'; text = name + '：正在聽，請講話'; }
+    else { kind = 'wait'; text = name + (run.n > 1 ? '：重新啟動中…' : '：啟動中…'); }
+    sub = '第 ' + run.n + ' 次啟動，已 ' + sec + ' 秒，定稿 ' + run.finals + ' 則';
+    const all = run.lines.join(' ') + (run.interim ? ' ' + run.interim : '');
+    heard = all ? '聽到：' + (all.length > 22 ? '…' + all.slice(-22) : all) : '聽到：（還沒有字）';
+  } else if (lastRun) {
+    const name = modeOf(lastRun).title.replace(/（.*$/, '');
+    kind = lastRun.later ? 'ok' : 'bad';
+    text = name + ' 結束：' + verdict(lastRun);
+    const next = MODES.find(m => !lastByMode[m.id]);
+    sub = next ? '等 3 秒，再按「' + next.title.replace(/（.*$/, '') + '」。' : '五個都做完了，請按最下面的「複製結果」。';
+  }
+  el.bar.dataset.kind = kind;
+  el.barText.textContent = text;
+  el.barSub.textContent = sub;
+  el.barHeard.textContent = heard;
+}
 
 function render() {
   for (const mode of MODES) {
-    const btn = document.getElementById('m-' + mode.id);
-    const mine = run && run.mode === mode.id;
-    btn.disabled = !SR || (!!run && !mine);
-    btn.classList.toggle('running', !!mine);
+    const btn = $('m-' + mode.id);
+    const mine = !!run && run.mode === mode.id;
     const r = mine ? run : lastByMode[mode.id];
-    const res = btn.querySelector('.res');
-    res.className = 'res';
-    if (!r) { res.textContent = '還沒測'; continue; }
-    const count = '定稿 ' + r.finals + ' 則';
-    if (mine) res.textContent = '測試中，再按一次停止（' + count + '）';
-    else if (r.later) { res.textContent = '第一句之後有繼續出字（' + count + '）'; res.classList.add('ok'); }
-    else { res.textContent = r.finals ? '第一句之後沒有再出字（' + count + '）' : '沒有出字'; res.classList.add('bad'); }
+    btn.disabled = !SR || (!!run && !mine);
+    btn.classList.toggle('running', mine);
+    btn.classList.toggle('ok', !mine && !!r && r.later);
+    btn.classList.toggle('bad', !mine && !!r && !r.later);
+    btn.setAttribute('aria-pressed', mine ? 'true' : 'false');
+    const mark = btn.querySelector('.mark'), res = btn.querySelector('.res');
+    if (mine) { mark.textContent = '■'; res.textContent = '進行中，再按一次停止'; }
+    else if (!r) { mark.textContent = mode.num; res.textContent = '按這裡開始'; }
+    else { mark.textContent = r.later ? '✓' : '✕'; res.textContent = verdict(r) + '（定稿 ' + r.finals + ' 則）'; }
   }
+  const done = MODES.filter(m => lastByMode[m.id] && !(run && run.mode === m.id)).length;
+  if (!el.copy.classList.contains('done')) el.copy.textContent = '複製結果（已做 ' + done + '／' + MODES.length + '）';
+  renderBar();
 }
 
 function showHeard(r, interim) {
@@ -107,7 +205,12 @@ function makeRec(r, mode) {
   for (const name of ['audiostart', 'soundstart', 'speechstart', 'speechend', 'soundend', 'audioend', 'nomatch']) {
     rec['on' + name] = () => { if (live()) log(r, name, { n: r.n }); };
   }
-  rec.onstart = () => { if (live()) log(r, 'start', { n: r.n }); };
+  rec.onstart = () => {
+    if (!live()) return;
+    log(r, 'start', { n: r.n });
+    r.phase = 'listening';
+    render();
+  };
   rec.onresult = event => {
     if (!live()) return;
     let finals = 0, chars = 0, interim = '';
@@ -140,7 +243,9 @@ function makeRec(r, mode) {
     log(r, 'end', { n: r.n });
     if (r.interim) { r.lines.push(r.interim); r.interim = ''; showHeard(r, ''); }
     log(r, 'restart', { n: r.n, delay: mode.delay, fresh: mode.fresh ? 1 : 0 });
+    r.phase = 'restarting';
     r.timer = setTimeout(() => { r.timer = null; if (run === r) callStart(r, mode); }, mode.delay);
+    render();
   };
   return rec;
 }
@@ -152,6 +257,7 @@ function detach(rec) {
 function callStart(r, mode) {
   r.n += 1;
   r.interimLogged = false;
+  r.phase = 'starting';
   let result = 'ok';
   try {
     if (mode.fresh || !r.rec) {
@@ -164,27 +270,31 @@ function callStart(r, mode) {
   }
   log(r, 'call', { n: r.n, result });
   if (result !== 'ok') stopRun('throw');
+  else render();
 }
 
 function startRun(mode) {
-  const r = { mode: mode.id, lang: el.lang.value, t0: Date.now(), events: [], n: 0, rec: null, timer: null, autoStop: null,
-    finals: 0, firstFinalAt: 0, later: false, interim: '', interimLogged: false, lines: [] };
+  const r = { mode: mode.id, lang: el.lang.value, t0: Date.now(), events: [], n: 0, rec: null, timer: null, autoStop: null, tick: null,
+    phase: 'starting', why: '', finals: 0, firstFinalAt: 0, later: false, interim: '', interimLogged: false, lines: [] };
   run = r;
   runs.push(r);
   lastByMode[mode.id] = r;
   el.msg.textContent = '';
   showHeard(r, '');
   r.autoStop = setTimeout(() => { if (run === r) stopRun('auto'); }, AUTO_STOP_MS);
+  r.tick = setInterval(() => { if (run === r) renderBar(); }, 500);   // 秒數
   callStart(r, mode);
-  render();
 }
 
 function stopRun(why) {
   const r = run;
   if (!r) return;
   run = null;
+  lastRun = r;
+  r.why = why;
   clearTimeout(r.timer);
   clearTimeout(r.autoStop);
+  clearInterval(r.tick);
   log(r, 'stop', { why });
   if (r.rec) { detach(r.rec); try { r.rec.abort(); } catch (error) {} }
   render();
@@ -200,16 +310,28 @@ function report() {
   });
 }
 
+// 手指一碰到就有反應（縮小、變色），放開才恢復：不必等辨識啟動才知道有沒有按到
+function pressable(btn) {
+  btn.addEventListener('pointerdown', () => { if (!btn.disabled) btn.classList.add('pressed'); });
+  for (const name of ['pointerup', 'pointercancel', 'pointerleave']) btn.addEventListener(name, () => btn.classList.remove('pressed'));
+}
+
 for (const mode of MODES) {
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'mode';
   btn.id = 'm-' + mode.id;
+  const mark = document.createElement('span');
+  mark.className = 'mark';
+  const txt = document.createElement('span');
+  txt.className = 'txt';
   const title = document.createElement('b');
   title.textContent = mode.title;
   const res = document.createElement('span');
   res.className = 'res';
-  btn.append(title, res);
+  txt.append(title, res);
+  btn.append(mark, txt);
+  pressable(btn);
   btn.addEventListener('click', () => {
     if (run && run.mode === mode.id) stopRun('button');
     else if (!run) startRun(mode);
@@ -217,16 +339,22 @@ for (const mode of MODES) {
   el.modes.appendChild(btn);
 }
 
+pressable(el.copy);
 el.copy.addEventListener('click', async () => {
   if (run) stopRun('copy');
   const text = report();
   el.out.value = text;
   let ok = false;
   try { await navigator.clipboard.writeText(text); ok = true; } catch (error) {}
-  el.msg.textContent = ok ? '已複製 ' + runs.length + ' 次測試的結果，請貼給 Claude。' : '無法自動複製，請長按下面的文字框，全選後複製。';
+  el.msg.textContent = ok ? '已複製 ' + runs.length + ' 次測試的結果，請貼給 Claude。' : '無法自動複製：請長按下面的文字框，全選後複製。';
+  clearTimeout(copiedTimer);
+  el.copy.classList.toggle('done', ok);
+  if (ok) {
+    el.copy.textContent = '✓ 已複製';
+    copiedTimer = setTimeout(() => { el.copy.classList.remove('done'); render(); }, 2500);
+  }
 });
 
-if (!SR) el.msg.textContent = '這個瀏覽器沒有內建語音辨識，無法測試。';
 render();
 </script>
 </body>
