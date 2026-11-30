@@ -6,19 +6,17 @@
 <meta name="robots" content="noindex">
 <title>iPhone 語音辨識測試</title>
 <!-- 試驗頁（2026-11-30）。計畫與判準見 PLAN-iphone-browser-rec-silent-restart-20261130.md。測完就下架，不放進正式頁。
-     r5：主檔改成連續模式後，Ken 回報「按停止後再按開始就不能聽寫」。這一版只驗一件事：
-         辨識結束之後，用哪一種方式再啟動才收得到聲音。按一次就自動跑完五段，每段念一句 -->
+     r5：只驗「辨識結束之後，用哪一種方式再啟動才收得到聲音」。按一次自動跑完五段，每段念一句。
+     r6：Ken「提示被 iPhone 上面跳出來的通知擋住；不小心跟著念了『請等一下』」→ 測試中改成整頁的提示畫面，
+         內容放在畫面中段（避開最上面的通知）；要念的時候是綠色畫面＋白底大字，不用念的時候是灰色畫面＋暫停圖示 -->
 <style>
   :root {
     color-scheme: light dark;
-    --bg: #f4f5f7; --card: #ffffff; --text: #15171c; --muted: #596070; --line: #c5cad4; --press: #dfe3ea;
-    --rec: #c8261b; --rec-soft: #fde5e2; --ok: #107a36; --ok-soft: #e0f3e6; --wait: #a85a00; --wait-soft: #fdefd3; --blue: #1f57d6;
+    --bg: #f4f5f7; --card: #ffffff; --text: #15171c; --muted: #596070; --line: #c5cad4;
+    --rec: #c8261b; --ok: #107a36; --blue: #1f57d6;
   }
   @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #0f1114; --card: #1a1d23; --text: #eef0f4; --muted: #a4abb8; --line: #3b414c; --press: #2c313a;
-      --rec-soft: #3d1a17; --ok: #4fcf7c; --ok-soft: #12301c; --wait: #f3b254; --wait-soft: #3a2a0d; --blue: #3f74ee;
-    }
+    :root { --bg: #0f1114; --card: #1a1d23; --text: #eef0f4; --muted: #a4abb8; --line: #3b414c; --ok: #4fcf7c; --blue: #3f74ee; }
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text); -webkit-text-size-adjust: 100%;
@@ -28,36 +26,19 @@
   p { margin: 8px 0; }
   ol { margin: 8px 0; padding-left: 24px; }
   li { margin: 6px 0; }
-  .note { color: var(--muted); font-size: 15px; }
   button, textarea { font: inherit; }
+  .key { display: grid; gap: 8px; margin: 12px 0; }
+  .key div { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; color: #fff; font-weight: 700; }
+  .key .speak { background: #0e7a35; }
+  .key .wait { background: #4a505c; }
+  .key small { font-weight: 400; opacity: .9; }
 
-  /* 最上方固定的狀態列：現在該做什麼，都寫在這裡 */
-  #bar { position: sticky; top: 0; z-index: 2; padding: 12px 16px; background: var(--card); border-bottom: 3px solid var(--line); }
-  #bar > div { max-width: 608px; margin: 0 auto; }
-  #barMain { display: flex; align-items: center; gap: 10px; font-size: 19px; font-weight: 700; }
-  #barSub, #barHeard { font-size: 15px; color: var(--muted); padding-left: 24px; min-height: 1.55em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #barHeard { color: var(--text); }
-  .dot { flex: none; width: 14px; height: 14px; border-radius: 50%; background: var(--muted); }
-  #bar[data-kind="wait"] { background: var(--wait-soft); border-color: var(--wait); }
-  #bar[data-kind="wait"] .dot { background: var(--wait); animation: pulse .6s ease-in-out infinite; }
-  #bar[data-kind="rec"] { background: var(--rec-soft); border-color: var(--rec); }
-  #bar[data-kind="rec"] .dot { background: var(--rec); animation: pulse 1.1s ease-in-out infinite; }
-  #bar[data-kind="rec"] #barMain { font-size: 23px; }
-  #bar[data-kind="ok"] { background: var(--ok-soft); border-color: var(--ok); }
-  #bar[data-kind="ok"] .dot { background: var(--ok); }
-  #bar[data-kind="bad"] { background: var(--rec-soft); border-color: var(--rec); }
-  #bar[data-kind="bad"] .dot { background: var(--rec); }
-  @keyframes pulse { 50% { transform: scale(1.55); opacity: .4; } }
-
-  #go, #copy { touch-action: manipulation; -webkit-tap-highlight-color: transparent; cursor: pointer; width: 100%; border: 0; border-radius: 14px;
-    color: #fff; font-weight: 700; transition: transform .08s ease-out, background-color .12s; }
-  #go { min-height: 76px; margin: 14px 0 6px; padding: 14px 16px; background: var(--blue); font-size: 20px; }
-  #go.pressed, #copy.pressed { transform: scale(.96); background: #163f9c; }
-  #go.running { background: var(--rec); }
-  #go.running.pressed { background: #9c1c13; }
-  #copy { min-height: 56px; padding: 12px 16px; background: var(--blue); }
-  #copy.done { background: var(--ok); color: var(--card); }
-  #go[disabled], #copy[disabled] { opacity: .4; }
+  .big { touch-action: manipulation; -webkit-tap-highlight-color: transparent; cursor: pointer; width: 100%; border: 0; border-radius: 14px;
+    color: #fff; font-weight: 700; background: var(--blue); transition: transform .08s ease-out, background-color .12s; }
+  .big.pressed { transform: scale(.96); background: #163f9c; }
+  .big[disabled] { opacity: .4; }
+  #go { min-height: 76px; margin: 14px 0 6px; padding: 14px 16px; font-size: 20px; }
+  #copy2 { min-height: 52px; padding: 10px 16px; }
 
   #list { list-style: none; margin: 12px 0; padding: 0; display: grid; gap: 8px; }
   #list li { display: flex; align-items: center; gap: 12px; margin: 0; padding: 10px 14px; border: 2px solid var(--line); border-radius: 12px; background: var(--card); }
@@ -66,35 +47,83 @@
   #list li.ok .mark { background: var(--ok); border-color: var(--ok); color: var(--card); }
   #list li.bad { border-color: var(--rec); }
   #list li.bad .mark { background: var(--rec); border-color: var(--rec); color: #fff; }
-  #list li.now { border-color: var(--text); }
   #list small { display: block; font-size: 14px; color: var(--muted); }
   #out { width: 100%; height: 110px; margin-top: 8px; border-radius: 8px; border: 2px solid var(--line); background: var(--card); color: var(--text);
     font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace; }
-  #msg { font-size: 15px; min-height: 1.55em; }
-  @media (prefers-reduced-motion: reduce) { .dot { animation: none !important; } #go, #copy { transition: none; } }
+  #msg2 { font-size: 15px; min-height: 1.55em; }
+
+  /* 測試中的整頁提示。內容從畫面 3 成高的地方開始排：iPhone 的通知和權限詢問都從最上面跳出來，上面那一截留空 */
+  #stage { position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column; align-items: center; padding: 30vh 20px 20px;
+    color: #fff; text-align: center; background: #4a505c; transition: background-color .15s; }
+  #stage[hidden] { display: none; }
+  #stage[data-state="speak"] { background: #0e7a35; }
+  #stage[data-state="done"] { background: #0e7a35; }
+  #stage[data-state="bad"] { background: #9c1c13; }
+  #stage > div { width: 100%; max-width: 520px; }
+  #stProg { font-size: 16px; opacity: .9; min-height: 1.6em; }
+  #stage .panel { display: none; }
+  #stage[data-state="speak"] #pSpeak, #stage[data-state="wait"] #pWait, #stage[data-state="done"] #pDone, #stage[data-state="bad"] #pDone { display: block; }
+  #pSpeak .lab { font-size: 22px; font-weight: 700; margin: 6px 0 12px; }
+  #stSay { padding: 22px 14px; border-radius: 18px; background: #fff; color: #10131a; font-weight: 800; line-height: 1.3; font-size: clamp(30px, 9.5vw, 46px); }
+  #stTime { height: 8px; margin: 14px 4px 0; border-radius: 4px; background: rgba(255,255,255,.3); overflow: hidden; }
+  #stTime i { display: block; height: 100%; width: 100%; background: #fff; transform-origin: left; }
+  #stHeard { margin-top: 12px; font-size: 16px; min-height: 1.6em; opacity: .95; }
+  .pause { width: 84px; height: 84px; margin: 14px auto 16px; border-radius: 50%; border: 5px solid rgba(255,255,255,.75); position: relative; }
+  .pause::before, .pause::after { content: ""; position: absolute; top: 22px; width: 11px; height: 30px; border-radius: 3px; background: rgba(255,255,255,.85); }
+  .pause::before { left: 23px; } .pause::after { right: 23px; }
+  #pWait .lab { font-size: 24px; font-weight: 700; }
+  #stWaitText { margin-top: 8px; font-size: 16px; opacity: .85; min-height: 1.6em; }
+  #pDone .lab { font-size: 26px; font-weight: 800; margin: 8px 0 6px; }
+  #stDoneText { font-size: 17px; margin-bottom: 18px; }
+  #copy { min-height: 64px; padding: 14px 16px; font-size: 20px; background: #fff; color: #0e5a2a; }
+  #copy.pressed { background: #d9eadf; }
+  #copy.copied { background: #c9f0d6; }
+  #msg { margin-top: 12px; font-size: 16px; min-height: 1.6em; }
+  #close { margin-top: 14px; padding: 10px 14px; border-radius: 10px; border: 2px solid rgba(255,255,255,.7); background: none; color: #fff; }
+  @media (prefers-reduced-motion: reduce) { .big, #stage { transition: none; } }
 </style>
 </head>
 <body>
-<div id="bar" data-kind="idle" role="status" aria-live="polite"><div>
-  <div id="barMain"><span class="dot"></span><span id="barText"></span></div>
-  <div id="barSub"></div>
-  <div id="barHeard"></div>
-</div></div>
 <main>
 <h1>iPhone 語音辨識測試</h1>
 <p>只要按一次，約 1 分鐘，全部用中文。</p>
 <ol>
-  <li>按「開始測試」。跳出麥克風或語音辨識的詢問時，按「允許」。</li>
-  <li>畫面最上面會顯示要念的句子，看到就念出來。一共 5 句。</li>
-  <li>5 句念完會自己結束。按「複製結果」，把內容貼給 Claude。</li>
+  <li>按「開始測試」。跳出麥克風或語音辨識的詢問時，按「允許」（中間可能再跳一次）。</li>
+  <li>畫面會變成整頁的提示，照下面的規則做，一共念 5 句。</li>
+  <li>念完會自己結束。按「複製結果」，把內容貼給 Claude。</li>
 </ol>
-<p class="note">畫面顯示「先不要講話」或「準備中」的時候，請安靜等待。中間可能再跳一次麥克風詢問，同樣按「允許」。</p>
-<button type="button" id="go">開始測試</button>
+<div class="key">
+  <div class="speak">綠色畫面 <small>白底大字的那一句，請念出來</small></div>
+  <div class="wait">灰色畫面 <small>不用念，安靜等它變綠</small></div>
+</div>
+<button type="button" class="big" id="go">開始測試</button>
 <ul id="list"></ul>
-<p><button type="button" id="copy" disabled>複製結果</button></p>
-<p id="msg"></p>
+<p><button type="button" class="big" id="copy2" disabled>複製結果</button></p>
+<p id="msg2"></p>
 <textarea id="out" readonly aria-label="測試結果"></textarea>
 </main>
+
+<div id="stage" hidden data-state="wait" role="status" aria-live="polite"><div>
+  <div id="stProg"></div>
+  <div class="panel" id="pSpeak">
+    <div class="lab">請念出這一句</div>
+    <div id="stSay"></div>
+    <div id="stTime"><i></i></div>
+    <div id="stHeard"></div>
+  </div>
+  <div class="panel" id="pWait">
+    <div class="pause" aria-hidden="true"></div>
+    <div class="lab">不用念</div>
+    <div id="stWaitText"></div>
+  </div>
+  <div class="panel" id="pDone">
+    <div class="lab" id="stDoneLab"></div>
+    <div id="stDoneText"></div>
+    <button type="button" class="big" id="copy">複製結果</button>
+    <div id="msg"></div>
+    <button type="button" id="close">關閉，看每一句的結果</button>
+  </div>
+</div></div>
 
 <script>
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -113,26 +142,37 @@ const WAIT_MS = 2000;        // prep 是 wait 時，結束後等這麼久再開�
 const START_TIMEOUT_MS = 8000;
 const STORE = 'rec-test-r5';
 const $ = id => document.getElementById(id);
-const el = { go: $('go'), list: $('list'), copy: $('copy'), msg: $('msg'), out: $('out'), bar: $('bar'), barText: $('barText'), barSub: $('barSub'), barHeard: $('barHeard') };
+const el = { go: $('go'), list: $('list'), copy: $('copy'), copy2: $('copy2'), msg: $('msg'), msg2: $('msg2'), out: $('out'), close: $('close'),
+  stage: $('stage'), stProg: $('stProg'), stSay: $('stSay'), stTime: $('stTime').firstElementChild, stHeard: $('stHeard'),
+  stWaitText: $('stWaitText'), stDoneLab: $('stDoneLab'), stDoneText: $('stDoneText') };
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const ASK = '跳出詢問時，請按「允許」';
+const HOLD = '安靜等待，畫面變綠再念';
 
 let saved = { runs: [] };    // 做過的測試（只有事件代碼與數字），存在這台裝置上
 try { const v = JSON.parse(localStorage.getItem(STORE)); if (v && Array.isArray(v.runs)) saved = v; } catch (error) {}
 let run = null;              // 進行中的測試
-let copiedTimer = null;
 
-function bar(kind, text, sub, heard) {
-  el.bar.dataset.kind = kind;
-  el.barText.textContent = text;
-  el.barSub.textContent = sub || '';
-  el.barHeard.textContent = heard || '';
+// 整頁提示：wait＝灰色、不用念；speak＝綠色、念白底那一句
+function showWait(i, text) {
+  el.stage.hidden = false;
+  el.stage.dataset.state = 'wait';
+  el.stProg.textContent = '第 ' + (i + 1) + ' 句，共 ' + STEPS.length + ' 句';
+  el.stWaitText.textContent = text;
+}
+function showSpeak(i) {
+  el.stage.dataset.state = 'speak';
+  el.stProg.textContent = '第 ' + (i + 1) + ' 句，共 ' + STEPS.length + ' 句';
+  el.stSay.textContent = STEPS[i].say;
+  el.stHeard.textContent = '';
+  if (el.stTime.animate) el.stTime.animate([{ transform: 'scaleX(1)' }, { transform: 'scaleX(0)' }], { duration: SAY_MS, fill: 'forwards' });   // 這一句還剩多久
 }
 function log(r, type, data) {
   r.events.push(Object.assign({ t: Date.now() - r.t0, type }, data || {}));
 }
 
-function renderList(now) {
-  const r = run || saved.runs[saved.runs.length - 1];
+function renderList() {
+  const r = saved.runs[saved.runs.length - 1];
   el.list.textContent = '';
   if (!r) return;
   STEPS.forEach((step, i) => {
@@ -140,10 +180,10 @@ function renderList(now) {
     const mark = document.createElement('span');
     mark.className = 'mark';
     const txt = document.createElement('span');
-    const state = r.heard[i];            // undefined＝還沒做，1＝有聽到，0＝沒聽到
-    mark.textContent = state === 1 ? '✓' : state === 0 ? '✕' : String(i + 1);
-    if (state === 1) li.className = 'ok'; else if (state === 0) li.className = 'bad'; else if (i === now) li.className = 'now';
-    txt.textContent = '第 ' + (i + 1) + ' 句：' + (state === 1 ? '有聽到' : state === 0 ? '沒聽到' : i === now ? '進行中' : '還沒做');
+    const ok = r.heard[i] === 1;
+    mark.textContent = ok ? '✓' : '✕';
+    li.className = ok ? 'ok' : 'bad';
+    txt.textContent = '第 ' + (i + 1) + ' 句：' + (ok ? '有聽到' : '沒聽到');
     const small = document.createElement('small');
     small.textContent = step.note;
     txt.appendChild(small);
@@ -193,8 +233,7 @@ function startSession(r, i) {
       r.heard[i] = 1;
       if (finals) log(r, 'final', { k: i + 1, count: finals, chars });
       if (interim && now - interimLoggedAt >= 1000) { interimLoggedAt = now; log(r, 'interim', { k: i + 1, chars: interim.length }); }   // 暫定字最多每秒記一筆
-      el.barHeard.textContent = '聽到：' + latest.slice(-22);
-      renderList(i);
+      el.stHeard.textContent = '聽到：' + latest.slice(-18);
     };
     rec.onerror = event => {
       if (!live()) return;
@@ -228,12 +267,13 @@ async function endSession(r, i, how) {
 async function prepare(r, i, prep) {
   if (prep === 'wait') { await sleep(WAIT_MS); return; }
   if (prep !== 'gum' && prep !== 'gum+3s') return;
-  bar('wait', '準備中，請等一下', '跳出麥克風詢問時請按「允許」');
+  showWait(i, ASK);
   const t = Date.now();
   let result = 'ok', stream = null;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
   catch (error) { result = String((error && error.name) || 'Error').slice(0, 30); }
   log(r, 'gum', { k: i + 1, result, ms: Date.now() - t });
+  showWait(i, HOLD);
   if (stream) {
     await sleep(600);
     for (const track of stream.getTracks()) { try { track.stop(); } catch (error) {} }
@@ -246,54 +286,55 @@ async function prepare(r, i, prep) {
 async function runAll() {
   const r = { t0: Date.now(), events: [], heard: [], rec: null, ended: false, denied: false, why: 'done' };
   run = r;
-  el.go.classList.add('running');
-  el.go.textContent = '測試進行中…';
-  el.go.disabled = true;
-  el.copy.disabled = true;
   el.msg.textContent = '';
+  el.copy.textContent = '複製結果';
+  el.copy.classList.remove('copied');
   for (let i = 0; i < STEPS.length && run === r; i++) {
     const step = STEPS[i];
-    renderList(i);
+    showWait(i, i ? HOLD : ASK);
     if (i > 0) {
-      bar('wait', '準備中，請等一下', '還不用講話');
       await endSession(r, i - 1, step.end);
       await prepare(r, i, step.prep);
-    } else {
-      bar('wait', '啟動中…', '跳出詢問時請按「允許」');
     }
-    bar('wait', i ? '準備中，請等一下' : '啟動中…', i ? '還不用講話' : '跳出詢問時請按「允許」');
     const started = await startSession(r, i);
     if (r.denied) { r.why = 'denied'; break; }
     if (started) {
       log(r, 'prompt', { k: i + 1 });
-      bar('rec', '請念：' + step.say, '第 ' + (i + 1) + ' 句，共 ' + STEPS.length + ' 句');
+      showSpeak(i);
       await sleep(SAY_MS);
-      bar('wait', '先不要講話', i < STEPS.length - 1 ? '馬上換下一句' : '快結束了');
+      showWait(i, HOLD);
       await sleep(QUIET_MS);
     } else {
       log(r, 'no-start', { k: i + 1 });
     }
     if (r.heard[i] !== 1) r.heard[i] = 0;
-    renderList(-1);
   }
   await endSession(r, STEPS.length - 1, 'abort');
   log(r, 'stop', { why: r.why });
   saved.runs.push({ why: r.why, heard: r.heard, events: r.events });
   try { localStorage.setItem(STORE, JSON.stringify(saved)); } catch (error) {}
   run = null;
-  el.go.classList.remove('running');
   el.go.textContent = '再測一次';
-  el.go.disabled = false;
-  el.copy.disabled = false;
-  renderList(-1);
-  if (r.why === 'denied') bar('bad', '沒有做成：權限被拒絕', '請允許這個網站使用麥克風後再試。');
-  else if (r.heard[0] !== 1) bar('bad', '第 1 句就沒聽到，這次不算', '請關掉這個分頁，重新開一個分頁再測一次。');
-  else bar('ok', '測試做完了', '請按下面的「複製結果」，貼給 Claude。');
+  el.copy2.disabled = false;
+  renderList();
+  el.stProg.textContent = '';
+  if (r.why === 'denied') { el.stage.dataset.state = 'bad'; el.stDoneLab.textContent = '沒有做成'; el.stDoneText.textContent = '權限被拒絕。請允許這個網站使用麥克風後再測一次。'; }
+  else if (r.heard[0] !== 1) { el.stage.dataset.state = 'bad'; el.stDoneLab.textContent = '這次不算'; el.stDoneText.textContent = '第 1 句就沒聽到。請關掉這個分頁，重新開一個分頁再測一次。'; }
+  else { el.stage.dataset.state = 'done'; el.stDoneLab.textContent = '測試做完了'; el.stDoneText.textContent = '請按下面的按鈕，把結果貼給 Claude。'; }
 }
 
 function report() {
-  return JSON.stringify({ page: 'r5', ua: navigator.userAgent.slice(0, 240), standalone: navigator.standalone ? 1 : 0,
+  return JSON.stringify({ page: 'r6', ua: navigator.userAgent.slice(0, 240), standalone: navigator.standalone ? 1 : 0,
     steps: STEPS.map(s => s.id), runs: saved.runs });
+}
+async function copyResult(btn, msg) {
+  if (run) return;
+  const text = report();
+  el.out.value = text;
+  let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; } catch (error) {}
+  msg.textContent = ok ? '已複製，請貼給 Claude。' : '無法自動複製：請關閉這個畫面，長按最下面的文字框，全選後複製。';
+  if (ok) { btn.textContent = '✓ 已複製'; btn.classList.add('copied'); }
 }
 
 // 手指一碰到就有反應（縮小、變色），放開才恢復
@@ -301,26 +342,15 @@ function pressable(btn) {
   btn.addEventListener('pointerdown', () => { if (!btn.disabled) btn.classList.add('pressed'); });
   for (const name of ['pointerup', 'pointercancel', 'pointerleave']) btn.addEventListener(name, () => btn.classList.remove('pressed'));
 }
-pressable(el.go);
-pressable(el.copy);
+for (const btn of [el.go, el.copy, el.copy2]) pressable(btn);
 el.go.addEventListener('click', () => { if (!run && SR) runAll(); });
-el.copy.addEventListener('click', async () => {
-  if (run) return;
-  const text = report();
-  el.out.value = text;
-  let ok = false;
-  try { await navigator.clipboard.writeText(text); ok = true; } catch (error) {}
-  el.msg.textContent = ok ? '已複製，請貼給 Claude。' : '無法自動複製：請長按下面的文字框，全選後複製。';
-  clearTimeout(copiedTimer);
-  el.copy.classList.toggle('done', ok);
-  el.copy.textContent = ok ? '✓ 已複製' : '複製結果';
-  if (ok) copiedTimer = setTimeout(() => { el.copy.classList.remove('done'); el.copy.textContent = '複製結果'; }, 2500);
-});
+el.copy.addEventListener('click', () => copyResult(el.copy, el.msg));
+el.copy2.addEventListener('click', () => copyResult(el.copy2, el.msg2));
+el.close.addEventListener('click', () => { if (!run) el.stage.hidden = true; });
 
-if (!SR) { bar('bad', '這個瀏覽器不能測試', '請改用 iPhone 的 Safari 或 Chrome 開這一頁。'); el.go.disabled = true; }
-else if (saved.runs.length) { bar('idle', '可以再測一次，或複製結果', '上次的結果在下面。'); el.copy.disabled = false; el.go.textContent = '再測一次'; }
-else bar('idle', '請按「開始測試」', '');
-renderList(-1);
+if (!SR) { el.go.disabled = true; el.go.textContent = '這個瀏覽器不能測試'; }
+else if (saved.runs.length) { el.copy2.disabled = false; el.go.textContent = '再測一次'; }
+renderList();
 </script>
 </body>
 </html>
