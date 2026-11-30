@@ -5,9 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>內建辨識重開測試</title>
-<!-- 試驗頁（2026-11-30）：找出 iPhone 內建辨識「第一句之後不再出字」的原因。只驗一件事：哪一種重開方式能繼續出字。
+<!-- 試驗頁（2026-11-30）：找出 iPhone 內建辨識「第一句之後不再出字」的原因。
      計畫與判準見 PLAN-iphone-browser-rec-silent-restart-20261130.md。測完就下架，不放進正式頁。
-     r2：Ken「按鈕要有按下的視覺反應」→ 按下縮小變色、進行中整顆變紅、最上方固定一條狀態列（啟動中／正在聽／結果與下一步） -->
+     r2：按鈕有按下的視覺反應、最上方固定狀態列。
+     r3：第一輪結果顯示「第一次辨識結束後，同一頁之後的辨識都收不到聲音」，後面的測試全被前一個拖累。
+         → 每個測試結束後存結果、重新整理頁面、強制等 20 秒，讓每個測試都從乾淨的狀態開始；測試內容也換成第一輪沒驗到的四種 -->
 <style>
   :root {
     color-scheme: light dark;
@@ -70,16 +72,18 @@
   .mode.bad .mark { background: var(--rec); border-color: var(--rec); color: #fff; }
   .mode.bad .res { color: var(--rec); font-weight: 600; }
   @media (prefers-color-scheme: dark) { .mode.bad .res { color: #ff8177; } }
-  .mode[disabled] { opacity: .35; cursor: default; }
+  .mode[disabled] { opacity: .4; cursor: default; }
 
   #heard { min-height: 3.2em; padding: 10px 12px; border-radius: 10px; background: var(--card); border: 2px solid var(--line); white-space: pre-wrap; }
   #heard i { color: var(--muted); font-style: normal; }
   #copy { width: 100%; min-height: 56px; padding: 12px 16px; border: 0; border-radius: 14px; background: var(--blue); color: #fff; font-weight: 700; }
   #copy.pressed { background: #163f9c; }
   #copy.done { background: var(--ok); color: var(--card); }
+  #copy[disabled] { opacity: .4; }
   #out { width: 100%; height: 110px; margin-top: 8px; border-radius: 8px; border: 2px solid var(--line); background: var(--card); color: var(--text);
     font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace; }
   #msg { font-size: 15px; min-height: 1.55em; }
+  #reset { margin-top: 18px; padding: 8px 12px; border-radius: 8px; border: 2px solid var(--line); background: none; color: var(--muted); font-size: 15px; }
   @media (prefers-reduced-motion: reduce) { .dot { animation: none !important; } .mode, #copy { transition: none; } }
 </style>
 </head>
@@ -90,11 +94,12 @@
   <div id="barHeard"></div>
 </div></div>
 <main>
-<h1>內建辨識重開測試</h1>
-<p>五個測試各做一次，全部做完按最下面的「複製結果」，貼給 Claude。</p>
+<h1>內建辨識重開測試（第二輪）</h1>
+<p>四個測試各做一次。每做完一個，頁面會自己重新整理，並請你等 20 秒再做下一個。全部做完按最下面的「複製結果」，貼給 Claude。</p>
 <ol>
-  <li>按一個測試，按鈕會變紅 → 講一句 → 停 2 秒 → 再講一句 → 停 2 秒 → 再講一句 → 再按一次紅色按鈕停止。</li>
-  <li>兩個測試之間等 3 秒。</li>
+  <li>按一個測試，按鈕會變紅。出現麥克風詢問請按「允許」。</li>
+  <li>最上面寫「正在聽，請講話」時才講：講一句 → 停 2 秒 → 再講一句 → 停 2 秒 → 再講一句。最上面寫「重新啟動中」時先不要講，等它變回「正在聽」。</li>
+  <li>再按一次紅色按鈕停止。</li>
 </ol>
 <p><label>語言 <select id="lang">
   <option value="zh-TW">中文</option>
@@ -107,58 +112,76 @@
 <p><button type="button" id="copy">複製結果</button></p>
 <p id="msg"></p>
 <textarea id="out" readonly aria-label="測試結果"></textarea>
+<p><button type="button" id="reset">清除結果，全部重測</button></p>
 </main>
 
 <script>
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-// fresh＝每次重開都建立新的辨識物件；delay＝辨識結束後等多久重開；continuous＝連續模式
+// continuous＝連續模式（不靠重開）；delay＝辨識結束後等多久用新物件重開；gum＝整個測試期間另外開著麥克風（getUserMedia）
 const MODES = [
-  { id: 'fresh250',  num: '1', title: '測試 1', fresh: true,  delay: 250,  continuous: false },
-  { id: 'fresh1000', num: '2', title: '測試 2', fresh: true,  delay: 1000, continuous: false },
-  { id: 'fresh3000', num: '3', title: '測試 3', fresh: true,  delay: 3000, continuous: false },
-  { id: 'cont',      num: '4', title: '測試 4', fresh: true,  delay: 250,  continuous: true  },
-  { id: 'same250',   num: '5', title: '測試 5（現在的做法）', fresh: false, delay: 250, continuous: false }
+  { id: 'cont',       num: '1', title: '測試 1', delay: 250,   continuous: true,  gum: false },
+  { id: 'gum250',     num: '2', title: '測試 2', delay: 250,   continuous: false, gum: true  },
+  { id: 'fresh3000',  num: '3', title: '測試 3', delay: 3000,  continuous: false, gum: false },
+  { id: 'fresh10000', num: '4', title: '測試 4', delay: 10000, continuous: false, gum: false }
 ];
+const params = new URLSearchParams(location.search);
+const COOLDOWN_MS = Number(params.get('cooldown')) || 20000;   // 兩個測試之間強制等這麼久（網址參數只給自動檢查用）
 const AUTO_STOP_MS = 90000;
-const LATER_MS = 1500;       // 第一則定稿後這麼久還有結果進來 → 算「第一句之後有繼續出字」
+const BURST_GAP_MS = 1500;   // 隔了這麼久才又有字進來 → 算新的一段話
+const STORE = 'rec-test-r3';
 const $ = id => document.getElementById(id);
-const el = { modes: $('modes'), lang: $('lang'), heard: $('heard'), copy: $('copy'), msg: $('msg'), out: $('out'),
+const el = { modes: $('modes'), lang: $('lang'), heard: $('heard'), copy: $('copy'), msg: $('msg'), out: $('out'), reset: $('reset'),
   bar: $('bar'), barText: $('barText'), barSub: $('barSub'), barHeard: $('barHeard') };
-const runs = [];             // 做過的測試
-const lastByMode = {};       // 每個測試最近一次的結果（給按鈕上的文字）
+
+// 做過的測試存在這台裝置上（只有事件代碼與數字），重新整理後還在
+let saved = { runs: [], endAt: 0, lang: '' };
+try { const v = JSON.parse(localStorage.getItem(STORE)); if (v && Array.isArray(v.runs)) saved = v; } catch (error) {}
+function save() { try { localStorage.setItem(STORE, JSON.stringify(saved)); } catch (error) {} }
+if (saved.lang) el.lang.value = saved.lang;
+
 let run = null;              // 進行中的測試
-let lastRun = null;          // 最近結束的測試（給狀態列）
 let copiedTimer = null;
+const lastOf = id => { for (let i = saved.runs.length - 1; i >= 0; i--) if (saved.runs[i].mode === id) return saved.runs[i]; return null; };
+const shortTitle = mode => mode.title;
+const cooldownLeft = () => Math.max(0, Math.ceil((saved.endAt + COOLDOWN_MS - Date.now()) / 1000));
 
 function log(r, type, data) {
   r.events.push(Object.assign({ t: Date.now() - r.t0, type }, data || {}));
 }
-const modeOf = r => MODES.find(m => m.id === r.mode);
 function verdict(r) {
   if (r.why === 'denied') return '權限被拒絕';
   if (r.why === 'throw') return '無法啟動辨識';
-  if (r.later) return '第一句之後有繼續出字';
-  return r.finals ? '第一句之後沒有再出字' : '沒有出字';
+  if (r.later) return '停頓之後有繼續出字';
+  return r.bursts ? '第一句之後沒有再出字' : '沒有出字';
 }
 
 function renderBar() {
   let kind = 'idle', text = '還沒開始', sub = '請按下面的「測試 1」。', heard = '';
+  const last = saved.runs[saved.runs.length - 1];
+  const next = MODES.find(m => !lastOf(m.id));
+  const left = cooldownLeft();
   if (!SR) {
     kind = 'bad'; text = '這個瀏覽器不能測試'; sub = '請用 iPhone 的 Safari 開這一頁。';
   } else if (run) {
-    const name = modeOf(run).title.replace(/（.*$/, '');
+    const name = shortTitle(MODES.find(m => m.id === run.mode));
     const sec = Math.floor((Date.now() - run.t0) / 1000);
     if (run.phase === 'listening') { kind = 'rec'; text = name + '：正在聽，請講話'; }
-    else { kind = 'wait'; text = name + (run.n > 1 ? '：重新啟動中…' : '：啟動中…'); }
+    else if (run.phase === 'restarting') {
+      kind = 'wait';
+      const wait = Math.max(0, Math.ceil((run.restartAt - Date.now()) / 1000));
+      text = name + '：重新啟動中…' + (wait > 1 ? '（' + wait + ' 秒後）' : '');
+    } else { kind = 'wait'; text = name + '：啟動中…'; }
     sub = '第 ' + run.n + ' 次啟動，已 ' + sec + ' 秒，定稿 ' + run.finals + ' 則';
     const all = run.lines.join(' ') + (run.interim ? ' ' + run.interim : '');
-    heard = all ? '聽到：' + (all.length > 22 ? '…' + all.slice(-22) : all) : '聽到：（還沒有字）';
-  } else if (lastRun) {
-    const name = modeOf(lastRun).title.replace(/（.*$/, '');
-    kind = lastRun.later ? 'ok' : 'bad';
-    text = name + ' 結束：' + verdict(lastRun);
-    const next = MODES.find(m => !lastByMode[m.id]);
-    sub = next ? '等 3 秒，再按「' + next.title.replace(/（.*$/, '') + '」。' : '五個都做完了，請按最下面的「複製結果」。';
+    heard = all ? '聽到：' + (all.length > 22 ? '…' + all.slice(-22) : all) : (run.phase === 'listening' ? '聽到：（還沒有字）' : '出現麥克風詢問請按「允許」');
+  } else if (last) {
+    const name = shortTitle(MODES.find(m => m.id === last.mode));
+    text = name + ' 結束：' + verdict(last);
+    if (left > 0 && next) { kind = 'wait'; sub = '請等 ' + left + ' 秒，再按「' + shortTitle(next) + '」。'; }
+    else {
+      kind = last.later ? 'ok' : 'bad';
+      sub = next ? '現在可以按「' + shortTitle(next) + '」。' : '四個都做完了，請按最下面的「複製結果」。';
+    }
   }
   el.bar.dataset.kind = kind;
   el.barText.textContent = text;
@@ -167,21 +190,23 @@ function renderBar() {
 }
 
 function render() {
+  const left = cooldownLeft();
   for (const mode of MODES) {
     const btn = $('m-' + mode.id);
     const mine = !!run && run.mode === mode.id;
-    const r = mine ? run : lastByMode[mode.id];
-    btn.disabled = !SR || (!!run && !mine);
+    const r = mine ? run : lastOf(mode.id);
+    btn.disabled = !SR || (!!run && !mine) || (!run && left > 0);
     btn.classList.toggle('running', mine);
-    btn.classList.toggle('ok', !mine && !!r && r.later);
+    btn.classList.toggle('ok', !mine && !!r && !!r.later);
     btn.classList.toggle('bad', !mine && !!r && !r.later);
     btn.setAttribute('aria-pressed', mine ? 'true' : 'false');
     const mark = btn.querySelector('.mark'), res = btn.querySelector('.res');
     if (mine) { mark.textContent = '■'; res.textContent = '進行中，再按一次停止'; }
-    else if (!r) { mark.textContent = mode.num; res.textContent = '按這裡開始'; }
+    else if (!r) { mark.textContent = mode.num; res.textContent = left > 0 ? '請等 ' + left + ' 秒' : '按這裡開始'; }
     else { mark.textContent = r.later ? '✓' : '✕'; res.textContent = verdict(r) + '（定稿 ' + r.finals + ' 則）'; }
   }
-  const done = MODES.filter(m => lastByMode[m.id] && !(run && run.mode === m.id)).length;
+  const done = MODES.filter(m => lastOf(m.id)).length;
+  el.copy.disabled = !!run;
   if (!el.copy.classList.contains('done')) el.copy.textContent = '複製結果（已做 ' + done + '／' + MODES.length + '）';
   renderBar();
 }
@@ -213,19 +238,24 @@ function makeRec(r, mode) {
   };
   rec.onresult = event => {
     if (!live()) return;
+    const now = Date.now();
     let finals = 0, chars = 0, interim = '';
     for (let i = event.resultIndex; i < event.results.length; i++) {
       const text = event.results[i][0].transcript;
       if (event.results[i].isFinal) { finals += 1; chars += text.length; r.lines.push(text); }
       else interim += text;
     }
-    if (r.firstFinalAt && Date.now() - r.firstFinalAt >= LATER_MS) r.later = true;
-    if (finals) {
-      r.finals += finals;
-      if (!r.firstFinalAt) r.firstFinalAt = Date.now();
-      log(r, 'final', { n: r.n, count: finals, chars });
-    } else if (!r.interimLogged) {
-      r.interimLogged = true;               // 每次啟動只記第一筆暫定字，紀錄才不會太長
+    // 一段話＝隔了 BURST_GAP_MS 以上才又進來的字（遲到的定稿不算新的一段）
+    if ((interim || !r.sessionResult) && (!r.lastResultAt || now - r.lastResultAt >= BURST_GAP_MS)) {
+      r.bursts += 1;
+      log(r, 'burst', { n: r.n, k: r.bursts });
+      if (r.bursts >= 2) r.later = true;
+    }
+    r.sessionResult = true;
+    r.lastResultAt = now;
+    if (finals) { r.finals += finals; log(r, 'final', { n: r.n, count: finals, chars }); }
+    if (interim && now - r.interimLoggedAt >= 1000) {   // 暫定字最多每秒記一筆
+      r.interimLoggedAt = now;
       log(r, 'interim', { n: r.n, chars: interim.length });
     }
     r.interim = interim;
@@ -242,8 +272,9 @@ function makeRec(r, mode) {
     if (!live()) return;
     log(r, 'end', { n: r.n });
     if (r.interim) { r.lines.push(r.interim); r.interim = ''; showHeard(r, ''); }
-    log(r, 'restart', { n: r.n, delay: mode.delay, fresh: mode.fresh ? 1 : 0 });
+    log(r, 'restart', { n: r.n, delay: mode.delay });
     r.phase = 'restarting';
+    r.restartAt = Date.now() + mode.delay;
     r.timer = setTimeout(() => { r.timer = null; if (run === r) callStart(r, mode); }, mode.delay);
     render();
   };
@@ -256,14 +287,13 @@ function detach(rec) {
 
 function callStart(r, mode) {
   r.n += 1;
-  r.interimLogged = false;
-  r.phase = 'starting';
+  r.sessionResult = false;
+  r.interimLoggedAt = 0;
+  if (r.n === 1) r.phase = 'starting';
   let result = 'ok';
   try {
-    if (mode.fresh || !r.rec) {
-      if (r.rec) detach(r.rec);
-      r.rec = makeRec(r, mode);
-    }
+    if (r.rec) detach(r.rec);
+    r.rec = makeRec(r, mode);     // 每次都用新的辨識物件
     r.rec.start();
   } catch (error) {
     result = String((error && error.name) || 'Error').slice(0, 30);
@@ -273,41 +303,61 @@ function callStart(r, mode) {
   else render();
 }
 
-function startRun(mode) {
-  const r = { mode: mode.id, lang: el.lang.value, t0: Date.now(), events: [], n: 0, rec: null, timer: null, autoStop: null, tick: null,
-    phase: 'starting', why: '', finals: 0, firstFinalAt: 0, later: false, interim: '', interimLogged: false, lines: [] };
+async function startRun(mode) {
+  const r = { mode: mode.id, lang: el.lang.value, t0: Date.now(), gap: saved.endAt ? Math.round((Date.now() - saved.endAt) / 1000) : -1,
+    events: [], n: 0, rec: null, stream: null, timer: null, autoStop: null, tick: null, phase: 'starting', restartAt: 0, why: '',
+    finals: 0, bursts: 0, later: false, lastResultAt: 0, sessionResult: false, interim: '', interimLoggedAt: 0, lines: [] };
   run = r;
-  runs.push(r);
-  lastByMode[mode.id] = r;
   el.msg.textContent = '';
   showHeard(r, '');
   r.autoStop = setTimeout(() => { if (run === r) stopRun('auto'); }, AUTO_STOP_MS);
-  r.tick = setInterval(() => { if (run === r) renderBar(); }, 500);   // 秒數
+  r.tick = setInterval(() => { if (run === r) renderBar(); }, 250);   // 秒數
+  render();
+  if (mode.gum) {
+    let result = 'ok';
+    try {
+      r.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      for (const track of r.stream.getAudioTracks()) {
+        track.onmute = () => { if (run === r) log(r, 'track-mute'); };
+        track.onunmute = () => { if (run === r) log(r, 'track-unmute'); };
+        track.onended = () => { if (run === r) log(r, 'track-ended'); };
+      }
+    } catch (error) {
+      result = String((error && error.name) || 'Error').slice(0, 30);
+    }
+    log(r, 'gum', { result });
+    if (run !== r) { stopStream(r); return; }
+  }
   callStart(r, mode);
 }
 
+function stopStream(r) {
+  if (!r.stream) return;
+  for (const track of r.stream.getTracks()) { track.onmute = track.onunmute = track.onended = null; try { track.stop(); } catch (error) {} }
+  r.stream = null;
+}
+
+// 停止 → 存結果 → 重新整理頁面：下一個測試從全新的頁面開始，再加上強制等待
 function stopRun(why) {
   const r = run;
   if (!r) return;
   run = null;
-  lastRun = r;
   r.why = why;
   clearTimeout(r.timer);
   clearTimeout(r.autoStop);
   clearInterval(r.tick);
   log(r, 'stop', { why });
   if (r.rec) { detach(r.rec); try { r.rec.abort(); } catch (error) {} }
-  render();
+  stopStream(r);
+  saved.runs.push({ mode: r.mode, lang: r.lang, gap: r.gap, why: r.why, finals: r.finals, bursts: r.bursts, later: r.later ? 1 : 0, events: r.events });
+  saved.endAt = Date.now();
+  saved.lang = r.lang;
+  save();
+  location.reload();
 }
 
 function report() {
-  const ua = navigator.userAgent;
-  const os = (ua.match(/OS (\d+(?:_\d+)*)/) || [])[1] || '';
-  const safari = (ua.match(/Version\/([\d.]+)/) || [])[1] || '';
-  return JSON.stringify({
-    os: os.replace(/_/g, '.'), safari, standalone: navigator.standalone ? 1 : 0,
-    runs: runs.map(r => ({ mode: r.mode, lang: r.lang, finals: r.finals, later: r.later ? 1 : 0, events: r.events }))
-  });
+  return JSON.stringify({ page: 'r3', ua: navigator.userAgent.slice(0, 240), standalone: navigator.standalone ? 1 : 0, runs: saved.runs });
 }
 
 // 手指一碰到就有反應（縮小、變色），放開才恢復：不必等辨識啟動才知道有沒有按到
@@ -334,19 +384,19 @@ for (const mode of MODES) {
   pressable(btn);
   btn.addEventListener('click', () => {
     if (run && run.mode === mode.id) stopRun('button');
-    else if (!run) startRun(mode);
+    else if (!run && cooldownLeft() === 0) startRun(mode);
   });
   el.modes.appendChild(btn);
 }
 
 pressable(el.copy);
 el.copy.addEventListener('click', async () => {
-  if (run) stopRun('copy');
+  if (run) return;
   const text = report();
   el.out.value = text;
   let ok = false;
   try { await navigator.clipboard.writeText(text); ok = true; } catch (error) {}
-  el.msg.textContent = ok ? '已複製 ' + runs.length + ' 次測試的結果，請貼給 Claude。' : '無法自動複製：請長按下面的文字框，全選後複製。';
+  el.msg.textContent = ok ? '已複製 ' + saved.runs.length + ' 次測試的結果，請貼給 Claude。' : '無法自動複製：請長按下面的文字框，全選後複製。';
   clearTimeout(copiedTimer);
   el.copy.classList.toggle('done', ok);
   if (ok) {
@@ -355,6 +405,14 @@ el.copy.addEventListener('click', async () => {
   }
 });
 
+el.reset.addEventListener('click', () => {
+  if (run) return;
+  try { localStorage.removeItem(STORE); } catch (error) {}
+  location.reload();
+});
+
+el.lang.addEventListener('change', () => { saved.lang = el.lang.value; save(); });
+setInterval(() => { if (!run) render(); }, 250);   // 等待的倒數
 render();
 </script>
 </body>
