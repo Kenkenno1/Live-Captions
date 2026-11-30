@@ -8,7 +8,9 @@
 <!-- 試驗頁（2026-11-30）。計畫與判準見 PLAN-iphone-browser-rec-silent-restart-20261130.md。測完就下架，不放進正式頁。
      r5：只驗「辨識結束之後，用哪一種方式再啟動才收得到聲音」。按一次自動跑完五段，每段念一句。
      r6：Ken「提示被 iPhone 上面跳出來的通知擋住；不小心跟著念了『請等一下』」→ 測試中改成整頁的提示畫面，
-         內容放在畫面中段（避開最上面的通知）；要念的時候是綠色畫面＋白底大字，不用念的時候是灰色畫面＋暫停圖示 -->
+         內容放在畫面中段（避開最上面的通知）；要念的時候是綠色畫面＋白底大字，不用念的時候是灰色畫面＋暫停圖示。
+     r7：r6 的結果是「停止後馬上再開始」四種做法都聽不到（含開關一次麥克風、改用 stop()）。這一版改驗：
+         停止後等 30 秒、60 秒會不會自己恢復；以及壞掉的當下麥克風本身還有沒有聲音、辨識器能不能改吃我們自己開的麥克風音軌 -->
 <style>
   :root {
     color-scheme: light dark;
@@ -31,6 +33,7 @@
   .key div { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; color: #fff; font-weight: 700; }
   .key .speak { background: #0e7a35; }
   .key .wait { background: #4a505c; }
+  .key .tap { background: #1f57d6; }
   .key small { font-weight: 400; opacity: .9; }
 
   .big { touch-action: manipulation; -webkit-tap-highlight-color: transparent; cursor: pointer; width: 100%; border: 0; border-radius: 14px;
@@ -59,10 +62,11 @@
   #stage[data-state="speak"] { background: #0e7a35; }
   #stage[data-state="done"] { background: #0e7a35; }
   #stage[data-state="bad"] { background: #9c1c13; }
+  #stage[data-state="tap"] { background: #1f57d6; }
   #stage > div { width: 100%; max-width: 520px; }
   #stProg { font-size: 16px; opacity: .9; min-height: 1.6em; }
   #stage .panel { display: none; }
-  #stage[data-state="speak"] #pSpeak, #stage[data-state="wait"] #pWait, #stage[data-state="done"] #pDone, #stage[data-state="bad"] #pDone { display: block; }
+  #stage[data-state="speak"] #pSpeak, #stage[data-state="wait"] #pWait, #stage[data-state="done"] #pDone, #stage[data-state="bad"] #pDone, #stage[data-state="tap"] #pTap { display: block; }
   #pSpeak .lab { font-size: 22px; font-weight: 700; margin: 6px 0 12px; }
   #stSay { padding: 22px 14px; border-radius: 18px; background: #fff; color: #10131a; font-weight: 800; line-height: 1.3; font-size: clamp(30px, 9.5vw, 46px); }
   #stTime { height: 8px; margin: 14px 4px 0; border-radius: 4px; background: rgba(255,255,255,.3); overflow: hidden; }
@@ -75,6 +79,9 @@
   #stWaitText { margin-top: 8px; font-size: 16px; opacity: .85; min-height: 1.6em; }
   #pDone .lab { font-size: 26px; font-weight: 800; margin: 8px 0 6px; }
   #stDoneText { font-size: 17px; margin-bottom: 18px; }
+  #pTap .lab { font-size: 24px; font-weight: 800; margin: 8px 0 16px; }
+  #cont { min-height: 84px; padding: 14px 16px; font-size: 24px; background: #fff; color: #163f9c; }
+  #cont.pressed { background: #d6e0f7; }
   #copy { min-height: 64px; padding: 14px 16px; font-size: 20px; background: #fff; color: #0e5a2a; }
   #copy.pressed { background: #d9eadf; }
   #copy.copied { background: #c9f0d6; }
@@ -86,15 +93,17 @@
 <body>
 <main>
 <h1>iPhone 語音辨識測試</h1>
-<p>只要按一次，約 1 分鐘，全部用中文。</p>
+<p>約 2 分鐘，大部分時間是等待，全部用中文。<b>測試中請不要關螢幕、不要切到別的 App。</b></p>
 <ol>
   <li>按「開始測試」。跳出麥克風或語音辨識的詢問時，按「允許」（中間可能再跳一次）。</li>
-  <li>畫面會變成整頁的提示，照下面的規則做，一共念 5 句。</li>
-  <li>念完會自己結束。按「複製結果」，把內容貼給 Claude。</li>
+  <li>畫面會變成整頁的提示，照下面的規則做，一共念 3 或 4 句。中間有 30 秒到 1 分鐘的等待，畫面會倒數。</li>
+  <li>最後畫面會變藍色，請按一次「繼續」，再念最後一句。</li>
+  <li>結束後按「複製結果」，把內容貼給 Claude。</li>
 </ol>
 <div class="key">
   <div class="speak">綠色畫面 <small>白底大字的那一句，請念出來</small></div>
   <div class="wait">灰色畫面 <small>不用念，安靜等它變綠</small></div>
+  <div class="tap">藍色畫面 <small>按一下「繼續」</small></div>
 </div>
 <button type="button" class="big" id="go">開始測試</button>
 <ul id="list"></ul>
@@ -116,6 +125,10 @@
     <div class="lab">不用念</div>
     <div id="stWaitText"></div>
   </div>
+  <div class="panel" id="pTap">
+    <div class="lab">最後一步，請按這個按鈕</div>
+    <button type="button" class="big" id="cont">繼續</button>
+  </div>
   <div class="panel" id="pDone">
     <div class="lab" id="stDoneLab"></div>
     <div id="stDoneText"></div>
@@ -128,21 +141,20 @@
 <script>
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 const LANG = 'zh-TW';
-// 每一段：end＝上一段的辨識怎麼結束；prep＝再啟動前做什麼。每一段都用新的辨識物件、連續模式（和正式頁現在的做法相同）
-const STEPS = [
-  { id: 'first',    say: '今天天氣很好',   end: '',      prep: '',       note: '第一次啟動' },
-  { id: 'plain',    say: '我想喝一杯咖啡', end: 'abort', prep: 'wait',   note: '停止後直接再開始（現在的做法）' },
-  { id: 'gum',      say: '明天要去開會',   end: 'abort', prep: 'gum',    note: '停止後先開關一次麥克風，再開始' },
-  { id: 'softstop', say: '這本書很有趣',   end: 'stop',  prep: 'wait',   note: '換一種方式停止，再開始' },
-  { id: 'gum3s',    say: '週末去看電影',   end: 'abort', prep: 'gum+3s', note: '開關麥克風後多等 3 秒，再開始' }
-];
+// 每一段都用新的辨識物件、連續模式（和正式頁現在的做法相同），上一段一律用 abort() 結束（正式頁按停止的做法）
+const STEPS = {
+  first:  { say: '今天天氣很好',   note: '第一次啟動' },
+  wait30: { say: '我想喝一杯咖啡', note: '停止後等 30 秒再開始' },
+  wait60: { say: '明天要去開會',   note: '停止後等 60 秒再開始' },
+  track:  { say: '這本書很有趣',   note: '停止後馬上再開始，改用自己開的麥克風' }
+};
+const SPEED = Number(new URLSearchParams(location.search).get('speed')) || 1;   // 只給自動檢查用：把等待縮短
 const SAY_MS = 5000;         // 每一句給這麼久（念完＋等辨識定稿）
 const QUIET_MS = 1000;       // 念完後安靜這麼久才結束這一段
-const WAIT_MS = 2000;        // prep 是 wait 時，結束後等這麼久再開始
 const START_TIMEOUT_MS = 8000;
-const STORE = 'rec-test-r5';
+const STORE = 'rec-test-r7';
 const $ = id => document.getElementById(id);
-const el = { go: $('go'), list: $('list'), copy: $('copy'), copy2: $('copy2'), msg: $('msg'), msg2: $('msg2'), out: $('out'), close: $('close'),
+const el = { go: $('go'), list: $('list'), copy: $('copy'), copy2: $('copy2'), msg: $('msg'), msg2: $('msg2'), out: $('out'), close: $('close'), cont: $('cont'),
   stage: $('stage'), stProg: $('stProg'), stSay: $('stSay'), stTime: $('stTime').firstElementChild, stHeard: $('stHeard'),
   stWaitText: $('stWaitText'), stDoneLab: $('stDoneLab'), stDoneText: $('stDoneText') };
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -153,19 +165,25 @@ let saved = { runs: [] };    // 做過的測試（只有事件代碼與數字）
 try { const v = JSON.parse(localStorage.getItem(STORE)); if (v && Array.isArray(v.runs)) saved = v; } catch (error) {}
 let run = null;              // 進行中的測試
 
-// 整頁提示：wait＝灰色、不用念；speak＝綠色、念白底那一句
-function showWait(i, text) {
+// 整頁提示：wait＝灰色、不用念；speak＝綠色、念白底那一句；tap＝藍色、按「繼續」
+function showWait(r, text) {
   el.stage.hidden = false;
   el.stage.dataset.state = 'wait';
-  el.stProg.textContent = '第 ' + (i + 1) + ' 句，共 ' + STEPS.length + ' 句';
+  el.stProg.textContent = '第 ' + (r.steps.length + 1) + ' 句';
   el.stWaitText.textContent = text;
 }
-function showSpeak(i) {
+function showSpeak(r, id) {
   el.stage.dataset.state = 'speak';
-  el.stProg.textContent = '第 ' + (i + 1) + ' 句，共 ' + STEPS.length + ' 句';
-  el.stSay.textContent = STEPS[i].say;
+  el.stProg.textContent = '第 ' + (r.steps.length + 1) + ' 句';
+  el.stSay.textContent = STEPS[id].say;
   el.stHeard.textContent = '';
   if (el.stTime.animate) el.stTime.animate([{ transform: 'scaleX(1)' }, { transform: 'scaleX(0)' }], { duration: SAY_MS, fill: 'forwards' });   // 這一句還剩多久
+}
+async function countdown(r, seconds) {
+  for (let left = Math.ceil(seconds / SPEED); left > 0 && run === r; left--) {
+    showWait(r, '還要等 ' + left + ' 秒，請保持螢幕開著');
+    await sleep(1000);
+  }
 }
 function log(r, type, data) {
   r.events.push(Object.assign({ t: Date.now() - r.t0, type }, data || {}));
@@ -175,17 +193,17 @@ function renderList() {
   const r = saved.runs[saved.runs.length - 1];
   el.list.textContent = '';
   if (!r) return;
-  STEPS.forEach((step, i) => {
+  r.steps.forEach((step, i) => {
     const li = document.createElement('li');
     const mark = document.createElement('span');
     mark.className = 'mark';
     const txt = document.createElement('span');
-    const ok = r.heard[i] === 1;
+    const ok = step.heard === 1;
     mark.textContent = ok ? '✓' : '✕';
     li.className = ok ? 'ok' : 'bad';
     txt.textContent = '第 ' + (i + 1) + ' 句：' + (ok ? '有聽到' : '沒聽到');
     const small = document.createElement('small');
-    small.textContent = step.note;
+    small.textContent = STEPS[step.id].note + (step.mic ? '（麥克風音量最大 ' + step.mic.max + '）' : '');
     txt.appendChild(small);
     li.append(mark, txt);
     el.list.appendChild(li);
@@ -196,12 +214,12 @@ function detach(rec) {
   for (const name of ['start', 'result', 'error', 'end', 'audiostart', 'soundstart', 'speechstart', 'speechend', 'soundend', 'audioend', 'nomatch']) rec['on' + name] = null;
 }
 
-// 啟動第 i 段的辨識；等到 start 才回 true（出錯或等太久回 false）
-function startSession(r, i) {
+// 啟動一段辨識；等到 start 才回 true（出錯或等太久回 false）。track＝要餵給辨識器的麥克風音軌（沒有就讓辨識器自己收音）
+function startSession(r, id, track) {
   return new Promise(resolve => {
     let settled = false;
     const done = ok => { if (!settled) { settled = true; clearTimeout(timer); resolve(ok); } };
-    const timer = setTimeout(() => { log(r, 'start-timeout', { k: i + 1 }); done(false); }, START_TIMEOUT_MS);
+    const timer = setTimeout(() => { log(r, 'start-timeout', { id }); done(false); }, START_TIMEOUT_MS);
     let rec;
     try {
       rec = new SR();
@@ -210,17 +228,18 @@ function startSession(r, i) {
       rec.continuous = true;
       rec.maxAlternatives = 1;
     } catch (error) {
-      log(r, 'call', { k: i + 1, result: String((error && error.name) || 'Error').slice(0, 30) });
+      log(r, 'call', { id, result: String((error && error.name) || 'Error').slice(0, 30) });
       done(false);
       return;
     }
     r.rec = rec;
+    r.heardNow = 0;
     const live = () => run === r && r.rec === rec;
     let interimLoggedAt = 0;
     for (const name of ['audiostart', 'soundstart', 'speechstart', 'speechend', 'soundend', 'audioend', 'nomatch']) {
-      rec['on' + name] = () => { if (live()) log(r, name, { k: i + 1 }); };
+      rec['on' + name] = () => { if (live()) log(r, name, { id }); };
     }
-    rec.onstart = () => { if (live()) { log(r, 'start', { k: i + 1 }); done(true); } };
+    rec.onstart = () => { if (live()) { log(r, 'start', { id }); done(true); } };
     rec.onresult = event => {
       if (!live()) return;
       const now = Date.now();
@@ -230,88 +249,154 @@ function startSession(r, i) {
         latest = text;
         if (event.results[j].isFinal) { finals += 1; chars += text.length; } else interim += text;
       }
-      r.heard[i] = 1;
-      if (finals) log(r, 'final', { k: i + 1, count: finals, chars });
-      if (interim && now - interimLoggedAt >= 1000) { interimLoggedAt = now; log(r, 'interim', { k: i + 1, chars: interim.length }); }   // 暫定字最多每秒記一筆
+      r.heardNow = 1;
+      if (finals) log(r, 'final', { id, count: finals, chars });
+      if (interim && now - interimLoggedAt >= 1000) { interimLoggedAt = now; log(r, 'interim', { id, chars: interim.length }); }   // 暫定字最多每秒記一筆
       el.stHeard.textContent = '聽到：' + latest.slice(-18);
     };
     rec.onerror = event => {
       if (!live()) return;
       const code = String(event.error || '').slice(0, 30);
-      log(r, 'error', { k: i + 1, error: code });
+      log(r, 'error', { id, error: code });
       if (code === 'not-allowed' || code === 'service-not-allowed') { r.denied = true; done(false); }
     };
-    rec.onend = () => { if (live()) { log(r, 'end', { k: i + 1 }); r.ended = true; done(false); } };
+    rec.onend = () => { if (live()) { log(r, 'end', { id }); r.ended = true; done(false); } };
     let result = 'ok';
-    try { rec.start(); } catch (error) { result = String((error && error.name) || 'Error').slice(0, 30); }
-    log(r, 'call', { k: i + 1, result });
+    try {
+      if (track) rec.start(track); else rec.start();
+    } catch (error) {
+      result = String((error && error.name) || 'Error').slice(0, 30);
+    }
+    log(r, 'call', { id, result, withTrack: track ? 1 : 0 });
     if (result !== 'ok') done(false);
   });
 }
 
-// 結束目前這一段的辨識。how＝'abort'（正式頁按停止的做法）或 'stop'（讓辨識器自己收尾）；等 end 事件，等不到就算了
-async function endSession(r, i, how) {
+// 用 abort() 結束目前這一段（正式頁按停止的做法）；等 end 事件，等不到就算了
+async function endSession(r, id) {
   const rec = r.rec;
   if (!rec) return;
-  log(r, 'end-call', { k: i + 1, how });
+  log(r, 'end-call', { id });
   r.ended = false;
-  try { if (how === 'stop') rec.stop(); else rec.abort(); } catch (error) { log(r, 'end-throw', { k: i + 1 }); }
-  const limit = Date.now() + (how === 'stop' ? 4000 : 1500);
+  try { rec.abort(); } catch (error) { log(r, 'end-throw', { id }); }
+  const limit = Date.now() + 1500;
   while (!r.ended && Date.now() < limit) await sleep(50);
-  if (!r.ended) log(r, 'no-end', { k: i + 1, how });
+  if (!r.ended) log(r, 'no-end', { id });
   detach(rec);
   r.rec = null;
 }
 
-// 再啟動前的準備
-async function prepare(r, i, prep) {
-  if (prep === 'wait') { await sleep(WAIT_MS); return; }
-  if (prep !== 'gum' && prep !== 'gum+3s') return;
-  showWait(i, ASK);
+// 一段：啟動 → 綠色畫面念一句 → 灰色畫面 → 記下有沒有聽到
+async function speakStep(r, id, track, extra) {
+  const started = await startSession(r, id, track);
+  if (started && !r.denied) {
+    log(r, 'prompt', { id });
+    showSpeak(r, id);
+    await sleep(SAY_MS);
+    el.stage.dataset.state = 'wait';
+    el.stWaitText.textContent = HOLD;
+    await sleep(QUIET_MS);
+  } else {
+    log(r, 'no-start', { id });
+  }
+  const step = Object.assign({ id, heard: r.heardNow ? 1 : 0 }, extra ? extra() : null);
+  r.steps.push(step);
+  return step;
+}
+
+// 最後一段：自己用 getUserMedia 開麥克風，量音量（看壞掉的當下麥克風還有沒有聲音），並把音軌交給辨識器
+async function trackStep(r, ctx) {
+  showWait(r, ASK);
+  let stream = null, result = 'ok';
   const t = Date.now();
-  let result = 'ok', stream = null;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
   catch (error) { result = String((error && error.name) || 'Error').slice(0, 30); }
-  log(r, 'gum', { k: i + 1, result, ms: Date.now() - t });
-  showWait(i, HOLD);
-  if (stream) {
-    await sleep(600);
-    for (const track of stream.getTracks()) { try { track.stop(); } catch (error) {} }
-    log(r, 'gum-stop', { k: i + 1 });
-    await sleep(400);
+  log(r, 'gum', { id: 'track', result, ms: Date.now() - t });
+  const track = stream ? stream.getAudioTracks()[0] : null;
+  const mic = { max: 0, mean: 0, samples: 0, mutedAtStart: track ? (track.muted ? 1 : 0) : -1 };
+  let meter = null;
+  if (stream && ctx) {
+    try {
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 2048;
+      const silent = ctx.createGain();
+      silent.gain.value = 0;                       // 接到輸出才保證有在跑，但音量 0、不出聲
+      source.connect(analyser);
+      analyser.connect(silent);
+      silent.connect(ctx.destination);
+      const buf = new Float32Array(analyser.fftSize);
+      let sum = 0;
+      meter = setInterval(() => {
+        analyser.getFloatTimeDomainData(buf);
+        let sq = 0;
+        for (let i = 0; i < buf.length; i++) sq += buf[i] * buf[i];
+        const rms = Math.sqrt(sq / buf.length);
+        mic.samples += 1; sum += rms;
+        if (rms > mic.max) mic.max = rms;
+        mic.mean = sum / mic.samples;
+      }, 100);
+    } catch (error) { log(r, 'meter-throw', { name: String((error && error.name) || 'Error').slice(0, 30) }); }
   }
-  if (prep === 'gum+3s') await sleep(3000);
+  showWait(r, HOLD);
+  const round = v => Math.round(v * 10000) / 10000;
+  const step = await speakStep(r, 'track', track, () => ({ mic: { max: round(mic.max), mean: round(mic.mean), samples: mic.samples,
+    ctx: ctx ? ctx.state : 'none', muted: track ? (track.muted ? 1 : 0) : -1, mutedAtStart: mic.mutedAtStart } }));
+  clearInterval(meter);
+  await endSession(r, 'track');
+  if (stream) for (const tr of stream.getTracks()) { try { tr.stop(); } catch (error) {} }
+  if (ctx) { try { await ctx.close(); } catch (error) {} }
+  return step;
+}
+
+// 藍色畫面：等使用者按「繼續」。在這一下點擊裡建立 AudioContext（iPhone 規定要在點擊當下）
+function waitTap(r) {
+  return new Promise(resolve => {
+    el.stage.dataset.state = 'tap';
+    el.stProg.textContent = '';
+    const onTap = () => {
+      el.cont.removeEventListener('click', onTap);
+      let ctx = null;
+      try { const C = window.AudioContext || window.webkitAudioContext; ctx = new C(); ctx.resume().catch(() => {}); } catch (error) {}
+      log(r, 'tap', { ctx: ctx ? ctx.state : 'none' });
+      resolve(ctx);
+    };
+    el.cont.addEventListener('click', onTap);
+  });
 }
 
 async function runAll() {
-  const r = { t0: Date.now(), events: [], heard: [], rec: null, ended: false, denied: false, why: 'done' };
+  const r = { t0: Date.now(), events: [], steps: [], rec: null, ended: false, heardNow: 0, denied: false, why: 'done', wake: 'none' };
   run = r;
   el.msg.textContent = '';
   el.copy.textContent = '複製結果';
   el.copy.classList.remove('copied');
-  for (let i = 0; i < STEPS.length && run === r; i++) {
-    const step = STEPS[i];
-    showWait(i, i ? HOLD : ASK);
-    if (i > 0) {
-      await endSession(r, i - 1, step.end);
-      await prepare(r, i, step.prep);
+  showWait(r, ASK);
+  let lock = null;
+  try { if (navigator.wakeLock) { lock = await navigator.wakeLock.request('screen'); r.wake = 'ok'; } } catch (error) { r.wake = String((error && error.name) || 'Error').slice(0, 30); }
+  log(r, 'wake', { result: r.wake });
+  const first = await speakStep(r, 'first');
+  if (r.denied) r.why = 'denied';
+  else if (first.heard) {
+    await endSession(r, 'first');
+    await countdown(r, 30);
+    showWait(r, HOLD);
+    const s30 = await speakStep(r, 'wait30');
+    await endSession(r, 'wait30');
+    if (!s30.heard) {                               // 等 30 秒沒用才再試 60 秒
+      await countdown(r, 60);
+      showWait(r, HOLD);
+      await speakStep(r, 'wait60');
+      await endSession(r, 'wait60');
     }
-    const started = await startSession(r, i);
-    if (r.denied) { r.why = 'denied'; break; }
-    if (started) {
-      log(r, 'prompt', { k: i + 1 });
-      showSpeak(i);
-      await sleep(SAY_MS);
-      showWait(i, HOLD);
-      await sleep(QUIET_MS);
-    } else {
-      log(r, 'no-start', { k: i + 1 });
-    }
-    if (r.heard[i] !== 1) r.heard[i] = 0;
+    const ctx = await waitTap(r);
+    await trackStep(r, ctx);
+  } else {
+    await endSession(r, 'first');
   }
-  await endSession(r, STEPS.length - 1, 'abort');
   log(r, 'stop', { why: r.why });
-  saved.runs.push({ why: r.why, heard: r.heard, events: r.events });
+  if (lock) { try { await lock.release(); } catch (error) {} }
+  saved.runs.push({ why: r.why, wake: r.wake, steps: r.steps, events: r.events });
   try { localStorage.setItem(STORE, JSON.stringify(saved)); } catch (error) {}
   run = null;
   el.go.textContent = '再測一次';
@@ -319,13 +404,15 @@ async function runAll() {
   renderList();
   el.stProg.textContent = '';
   if (r.why === 'denied') { el.stage.dataset.state = 'bad'; el.stDoneLab.textContent = '沒有做成'; el.stDoneText.textContent = '權限被拒絕。請允許這個網站使用麥克風後再測一次。'; }
-  else if (r.heard[0] !== 1) { el.stage.dataset.state = 'bad'; el.stDoneLab.textContent = '這次不算'; el.stDoneText.textContent = '第 1 句就沒聽到。請關掉這個分頁，重新開一個分頁再測一次。'; }
+  else if (!first.heard) { el.stage.dataset.state = 'bad'; el.stDoneLab.textContent = '這次不算'; el.stDoneText.textContent = '第 1 句就沒聽到。請關掉這個分頁，等 1 分鐘，重新開一個分頁再測一次。'; }
   else { el.stage.dataset.state = 'done'; el.stDoneLab.textContent = '測試做完了'; el.stDoneText.textContent = '請按下面的按鈕，把結果貼給 Claude。'; }
 }
 
 function report() {
-  return JSON.stringify({ page: 'r6', ua: navigator.userAgent.slice(0, 240), standalone: navigator.standalone ? 1 : 0,
-    steps: STEPS.map(s => s.id), runs: saved.runs });
+  let arity = -1;
+  try { arity = SR.prototype.start.length; } catch (error) {}
+  return JSON.stringify({ page: 'r7', ua: navigator.userAgent.slice(0, 240), standalone: navigator.standalone ? 1 : 0,
+    srAvailable: SR ? typeof SR.available : 'none', startArity: arity, runs: saved.runs });
 }
 async function copyResult(btn, msg) {
   if (run) return;
@@ -342,7 +429,7 @@ function pressable(btn) {
   btn.addEventListener('pointerdown', () => { if (!btn.disabled) btn.classList.add('pressed'); });
   for (const name of ['pointerup', 'pointercancel', 'pointerleave']) btn.addEventListener(name, () => btn.classList.remove('pressed'));
 }
-for (const btn of [el.go, el.copy, el.copy2]) pressable(btn);
+for (const btn of [el.go, el.copy, el.copy2, el.cont]) pressable(btn);
 el.go.addEventListener('click', () => { if (!run && SR) runAll(); });
 el.copy.addEventListener('click', () => copyResult(el.copy, el.msg));
 el.copy2.addEventListener('click', () => copyResult(el.copy2, el.msg2));
