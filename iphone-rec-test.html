@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>內建辨識重開測試</title>
+<!-- 試驗頁（2026-11-30）：找出 iPhone 內建辨識「第一句之後不再出字」的原因。只驗一件事：哪一種重開方式能繼續出字。
+     計畫與判準見 PLAN-iphone-browser-rec-silent-restart-20261130.md。測完就下架，不放進正式頁 -->
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 17px/1.55 -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif; margin: 0 auto; padding: 16px; max-width: 640px; }
+  h1 { font-size: 20px; margin: 0 0 6px; }
+  p { margin: 8px 0; }
+  ol { margin: 8px 0; padding-left: 22px; }
+  select, button, textarea { font: inherit; }
+  select { padding: 6px 8px; }
+  .modes { display: grid; gap: 10px; margin: 14px 0; }
+  .mode { display: block; width: 100%; padding: 12px 14px; border: 1px solid rgba(128,128,128,.5); border-radius: 10px; background: none; color: inherit; text-align: left; min-height: 60px; }
+  .mode[disabled] { opacity: .4; }
+  .mode.running { border-color: #d33; background: rgba(221,51,51,.08); }
+  .mode b { display: block; }
+  .mode span { display: block; font-size: 15px; opacity: .85; }
+  .mode .res.ok { color: #1a8f3c; opacity: 1; font-weight: 600; }
+  .mode .res.bad { color: #d33; opacity: 1; font-weight: 600; }
+  #heard { min-height: 3.2em; padding: 10px 12px; border-radius: 10px; background: rgba(128,128,128,.12); white-space: pre-wrap; }
+  #heard i { opacity: .6; font-style: normal; }
+  #copy { padding: 12px 16px; border-radius: 10px; border: 0; background: #2563eb; color: #fff; width: 100%; min-height: 50px; }
+  #out { width: 100%; box-sizing: border-box; height: 110px; margin-top: 8px; font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace; }
+  #msg { font-size: 15px; }
+</style>
+</head>
+<body>
+<h1>內建辨識重開測試</h1>
+<p>五個測試各做一次，全部做完按最下面的「複製結果」，貼給 Claude。</p>
+<ol>
+  <li>按一個測試 → 講一句 → 停 2 秒 → 再講一句 → 停 2 秒 → 再講一句 → 按同一個按鈕停止。</li>
+  <li>兩個測試之間等 3 秒。</li>
+</ol>
+<p><label>語言 <select id="lang">
+  <option value="zh-TW">中文</option>
+  <option value="ja-JP">日文</option>
+  <option value="en-US">英文</option>
+</select></label></p>
+<div class="modes" id="modes"></div>
+<p>聽到的字（只顯示在這裡，不會放進結果）：</p>
+<div id="heard"></div>
+<p><button type="button" id="copy">複製結果</button></p>
+<p id="msg"></p>
+<textarea id="out" readonly aria-label="測試結果"></textarea>
+
+<script>
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+// fresh＝每次重開都建立新的辨識物件；delay＝辨識結束後等多久重開；continuous＝連續模式
+const MODES = [
+  { id: 'fresh250',  title: '測試 1', fresh: true,  delay: 250,  continuous: false },
+  { id: 'fresh1000', title: '測試 2', fresh: true,  delay: 1000, continuous: false },
+  { id: 'fresh3000', title: '測試 3', fresh: true,  delay: 3000, continuous: false },
+  { id: 'cont',      title: '測試 4', fresh: true,  delay: 250,  continuous: true  },
+  { id: 'same250',   title: '測試 5（現在的做法）', fresh: false, delay: 250, continuous: false }
+];
+const AUTO_STOP_MS = 90000;
+const LATER_MS = 1500;       // 第一則定稿後這麼久還有結果進來 → 算「第一句之後有繼續出字」
+const el = { modes: document.getElementById('modes'), lang: document.getElementById('lang'), heard: document.getElementById('heard'),
+  copy: document.getElementById('copy'), msg: document.getElementById('msg'), out: document.getElementById('out') };
+const runs = [];             // 做過的測試
+const lastByMode = {};       // 每個測試最近一次的結果（給按鈕下方的文字）
+let run = null;              // 進行中的測試
+
+function log(r, type, data) {
+  r.events.push(Object.assign({ t: Date.now() - r.t0, type }, data || {}));
+}
+
+function render() {
+  for (const mode of MODES) {
+    const btn = document.getElementById('m-' + mode.id);
+    const mine = run && run.mode === mode.id;
+    btn.disabled = !SR || (!!run && !mine);
+    btn.classList.toggle('running', !!mine);
+    const r = mine ? run : lastByMode[mode.id];
+    const res = btn.querySelector('.res');
+    res.className = 'res';
+    if (!r) { res.textContent = '還沒測'; continue; }
+    const count = '定稿 ' + r.finals + ' 則';
+    if (mine) res.textContent = '測試中，再按一次停止（' + count + '）';
+    else if (r.later) { res.textContent = '第一句之後有繼續出字（' + count + '）'; res.classList.add('ok'); }
+    else { res.textContent = r.finals ? '第一句之後沒有再出字（' + count + '）' : '沒有出字'; res.classList.add('bad'); }
+  }
+}
+
+function showHeard(r, interim) {
+  el.heard.textContent = r.lines.join('\n');
+  if (interim) {
+    const i = document.createElement('i');
+    i.textContent = (r.lines.length ? '\n' : '') + interim;
+    el.heard.appendChild(i);
+  }
+}
+
+function makeRec(r, mode) {
+  const rec = new SR();
+  rec.lang = r.lang;
+  rec.interimResults = true;
+  rec.continuous = mode.continuous;
+  rec.maxAlternatives = 1;
+  const live = () => run === r && r.rec === rec;
+  for (const name of ['audiostart', 'soundstart', 'speechstart', 'speechend', 'soundend', 'audioend', 'nomatch']) {
+    rec['on' + name] = () => { if (live()) log(r, name, { n: r.n }); };
+  }
+  rec.onstart = () => { if (live()) log(r, 'start', { n: r.n }); };
+  rec.onresult = event => {
+    if (!live()) return;
+    let finals = 0, chars = 0, interim = '';
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      const text = event.results[i][0].transcript;
+      if (event.results[i].isFinal) { finals += 1; chars += text.length; r.lines.push(text); }
+      else interim += text;
+    }
+    if (r.firstFinalAt && Date.now() - r.firstFinalAt >= LATER_MS) r.later = true;
+    if (finals) {
+      r.finals += finals;
+      if (!r.firstFinalAt) r.firstFinalAt = Date.now();
+      log(r, 'final', { n: r.n, count: finals, chars });
+    } else if (!r.interimLogged) {
+      r.interimLogged = true;               // 每次啟動只記第一筆暫定字，紀錄才不會太長
+      log(r, 'interim', { n: r.n, chars: interim.length });
+    }
+    r.interim = interim;
+    showHeard(r, interim);
+    render();
+  };
+  rec.onerror = event => {
+    if (!live()) return;
+    const code = String(event.error || '').slice(0, 30);
+    log(r, 'error', { n: r.n, error: code });
+    if (code === 'not-allowed' || code === 'service-not-allowed') stopRun('denied');
+  };
+  rec.onend = () => {
+    if (!live()) return;
+    log(r, 'end', { n: r.n });
+    if (r.interim) { r.lines.push(r.interim); r.interim = ''; showHeard(r, ''); }
+    log(r, 'restart', { n: r.n, delay: mode.delay, fresh: mode.fresh ? 1 : 0 });
+    r.timer = setTimeout(() => { r.timer = null; if (run === r) callStart(r, mode); }, mode.delay);
+  };
+  return rec;
+}
+
+function detach(rec) {
+  for (const name of ['start', 'result', 'error', 'end', 'audiostart', 'soundstart', 'speechstart', 'speechend', 'soundend', 'audioend', 'nomatch']) rec['on' + name] = null;
+}
+
+function callStart(r, mode) {
+  r.n += 1;
+  r.interimLogged = false;
+  let result = 'ok';
+  try {
+    if (mode.fresh || !r.rec) {
+      if (r.rec) detach(r.rec);
+      r.rec = makeRec(r, mode);
+    }
+    r.rec.start();
+  } catch (error) {
+    result = String((error && error.name) || 'Error').slice(0, 30);
+  }
+  log(r, 'call', { n: r.n, result });
+  if (result !== 'ok') stopRun('throw');
+}
+
+function startRun(mode) {
+  const r = { mode: mode.id, lang: el.lang.value, t0: Date.now(), events: [], n: 0, rec: null, timer: null, autoStop: null,
+    finals: 0, firstFinalAt: 0, later: false, interim: '', interimLogged: false, lines: [] };
+  run = r;
+  runs.push(r);
+  lastByMode[mode.id] = r;
+  el.msg.textContent = '';
+  showHeard(r, '');
+  r.autoStop = setTimeout(() => { if (run === r) stopRun('auto'); }, AUTO_STOP_MS);
+  callStart(r, mode);
+  render();
+}
+
+function stopRun(why) {
+  const r = run;
+  if (!r) return;
+  run = null;
+  clearTimeout(r.timer);
+  clearTimeout(r.autoStop);
+  log(r, 'stop', { why });
+  if (r.rec) { detach(r.rec); try { r.rec.abort(); } catch (error) {} }
+  render();
+}
+
+function report() {
+  const ua = navigator.userAgent;
+  const os = (ua.match(/OS (\d+(?:_\d+)*)/) || [])[1] || '';
+  const safari = (ua.match(/Version\/([\d.]+)/) || [])[1] || '';
+  return JSON.stringify({
+    os: os.replace(/_/g, '.'), safari, standalone: navigator.standalone ? 1 : 0,
+    runs: runs.map(r => ({ mode: r.mode, lang: r.lang, finals: r.finals, later: r.later ? 1 : 0, events: r.events }))
+  });
+}
+
+for (const mode of MODES) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'mode';
+  btn.id = 'm-' + mode.id;
+  const title = document.createElement('b');
+  title.textContent = mode.title;
+  const res = document.createElement('span');
+  res.className = 'res';
+  btn.append(title, res);
+  btn.addEventListener('click', () => {
+    if (run && run.mode === mode.id) stopRun('button');
+    else if (!run) startRun(mode);
+  });
+  el.modes.appendChild(btn);
+}
+
+el.copy.addEventListener('click', async () => {
+  if (run) stopRun('copy');
+  const text = report();
+  el.out.value = text;
+  let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; } catch (error) {}
+  el.msg.textContent = ok ? '已複製 ' + runs.length + ' 次測試的結果，請貼給 Claude。' : '無法自動複製，請長按下面的文字框，全選後複製。';
+});
+
+if (!SR) el.msg.textContent = '這個瀏覽器沒有內建語音辨識，無法測試。';
+render();
+</script>
+</body>
+</html>
